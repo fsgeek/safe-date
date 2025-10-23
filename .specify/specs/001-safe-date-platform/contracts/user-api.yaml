@@ -1,0 +1,790 @@
+openapi: 3.0.3
+info:
+  title: Safe Date User Management API
+  description: |
+    User registration, authentication, profile management, and tier subscription for Safe Date platform.
+
+    **Tier Model:**
+    - **Free Tier**: Basic functionality with community-based moderation
+    - **Premium Tier**: AI-powered safety protection, verified profiles, priority support
+
+    **Authentication**: OAuth 2.0 with JWT tokens
+  version: 1.0.0
+
+servers:
+  - url: https://api.safedate.example/v1/users
+    description: Production
+  - url: https://staging-api.safedate.example/v1/users
+    description: Staging
+
+tags:
+  - name: Authentication
+    description: User registration and authentication
+  - name: Profile
+    description: User profile management
+  - name: Subscription
+    description: Premium tier subscription management
+  - name: Verification
+    description: Identity verification for premium users
+  - name: Settings
+    description: User preferences and settings
+
+paths:
+  /register:
+    post:
+      tags: [Authentication]
+      summary: Register new user
+      description: |
+        Creates new user account with email/password or OAuth provider.
+        User automatically starts on Free tier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/EmailRegistration'
+                - $ref: '#/components/schemas/OAuthRegistration'
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    format: uuid
+                  email:
+                    type: string
+                    format: email
+                  tier:
+                    type: string
+                    enum: [FREE]
+                    default: FREE
+                  verification_email_sent:
+                    type: boolean
+                  access_token:
+                    type: string
+                    description: JWT access token (1 hour expiration)
+                  refresh_token:
+                    type: string
+                    description: Refresh token (30 days expiration)
+        '400':
+          description: Invalid registration data
+        '409':
+          description: Email already registered
+
+  /login:
+    post:
+      tags: [Authentication]
+      summary: User login
+      description: Authenticate user with email/password or OAuth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [email, password]
+                  properties:
+                    email:
+                      type: string
+                      format: email
+                    password:
+                      type: string
+                      format: password
+                - type: object
+                  required: [provider, oauth_token]
+                  properties:
+                    provider:
+                      type: string
+                      enum: [google, apple, facebook]
+                    oauth_token:
+                      type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    format: uuid
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+                  tier:
+                    type: string
+                    enum: [FREE, PREMIUM]
+        '401':
+          description: Invalid credentials
+        '403':
+          description: Account suspended or banned
+
+  /refresh:
+    post:
+      tags: [Authentication]
+      summary: Refresh access token
+      description: Exchange refresh token for new access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: Token refreshed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+        '401':
+          description: Invalid refresh token
+
+  /profile:
+    get:
+      tags: [Profile]
+      summary: Get user profile
+      description: Returns authenticated user's profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Profile retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+
+    put:
+      tags: [Profile]
+      summary: Update profile
+      description: Update user profile information
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name:
+                  type: string
+                  maxLength: 50
+                bio:
+                  type: string
+                  maxLength: 500
+                birth_date:
+                  type: string
+                  format: date
+                  description: Must be 18+ years ago
+                gender:
+                  type: string
+                  enum: [man, woman, non_binary, other, prefer_not_to_say]
+                interested_in:
+                  type: array
+                  items:
+                    type: string
+                    enum: [men, women, everyone]
+                location:
+                  type: object
+                  properties:
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    country:
+                      type: string
+                    coordinates:
+                      type: object
+                      properties:
+                        lat:
+                          type: number
+                          format: double
+                        lon:
+                          type: number
+                          format: double
+                interests:
+                  type: array
+                  maxItems: 10
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        '400':
+          description: Invalid profile data
+
+  /profile/photos:
+    post:
+      tags: [Profile]
+      summary: Upload profile photo
+      description: |
+        Upload profile photo (max 6 photos).
+        Photos stored in S3 and served via CloudFront.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo:
+                  type: string
+                  format: binary
+                  description: JPEG or PNG, max 5MB
+                is_primary:
+                  type: boolean
+                  default: false
+      responses:
+        '201':
+          description: Photo uploaded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  photo_id:
+                    type: string
+                    format: uuid
+                  url:
+                    type: string
+                    format: uri
+                    description: CloudFront URL
+                  is_primary:
+                    type: boolean
+        '400':
+          description: Invalid photo format or size
+        '403':
+          description: Photo limit reached (6 max)
+
+  /subscription:
+    get:
+      tags: [Subscription]
+      summary: Get subscription status
+      description: Returns current subscription details
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Subscription details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+
+    post:
+      tags: [Subscription]
+      summary: Subscribe to premium
+      description: |
+        Initiates premium subscription checkout.
+        Integration with Stripe for payment processing.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan:
+                  type: string
+                  enum: [monthly, annual]
+                  description: |
+                    - monthly: $19.99/month
+                    - annual: $149.99/year (37% discount)
+                payment_method_id:
+                  type: string
+                  description: Stripe payment method ID
+      responses:
+        '201':
+          description: Subscription created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Subscription'
+                  - type: object
+                    properties:
+                      checkout_url:
+                        type: string
+                        format: uri
+                        description: Stripe checkout URL (if payment_method_id not provided)
+        '400':
+          description: Invalid subscription request
+        '402':
+          description: Payment failed
+
+    delete:
+      tags: [Subscription]
+      summary: Cancel subscription
+      description: |
+        Cancels premium subscription.
+        Access continues until end of billing period.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Subscription cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cancelled_at:
+                    type: string
+                    format: date-time
+                  access_until:
+                    type: string
+                    format: date-time
+                    description: Premium access valid until this date
+        '404':
+          description: No active subscription
+
+  /verification/submit:
+    post:
+      tags: [Verification]
+      summary: Submit ID verification
+      description: |
+        Submits government ID for verification.
+        Required for premium users after 7 days (soft requirement).
+
+        **Process:**
+        1. User uploads ID photo
+        2. Automated checks (OCR, face matching)
+        3. Manual review if needed
+        4. Verified badge granted on approval
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [id_photo]
+              properties:
+                id_photo:
+                  type: string
+                  format: binary
+                  description: Government-issued photo ID
+                id_type:
+                  type: string
+                  enum: [drivers_license, passport, national_id]
+      responses:
+        '202':
+          description: Verification submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verification_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED]
+                  estimated_completion:
+                    type: string
+                    description: "Typically within 24 hours"
+        '400':
+          description: Invalid ID photo
+        '403':
+          description: Free tier users cannot verify (premium only)
+
+  /verification/status:
+    get:
+      tags: [Verification]
+      summary: Check verification status
+      description: Returns current verification status
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Verification status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [NOT_SUBMITTED, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED]
+                  submitted_at:
+                    type: string
+                    format: date-time
+                  reviewed_at:
+                    type: string
+                    format: date-time
+                  rejection_reason:
+                    type: string
+                    description: Present if status is REJECTED
+                  expires_at:
+                    type: string
+                    format: date-time
+                    description: Verification expires after 1 year
+        '404':
+          description: No verification submission found
+
+  /settings:
+    get:
+      tags: [Settings]
+      summary: Get user settings
+      description: Returns user preferences and settings
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSettings'
+
+    put:
+      tags: [Settings]
+      summary: Update settings
+      description: Update user preferences
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserSettings'
+      responses:
+        '200':
+          description: Settings updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSettings'
+
+  /settings/verified-only:
+    put:
+      tags: [Settings]
+      summary: Enable verified-only mode
+      description: |
+        Premium users can enable verified-only mode to interact
+        only with verified profiles.
+
+        **Free tier**: Not available
+        **Premium tier**: Available
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Setting updated
+        '403':
+          description: Feature not available on free tier
+
+  /safety-dashboard:
+    get:
+      tags: [Settings]
+      summary: Get safety dashboard
+      description: |
+        Returns safety metrics for premium users:
+        - Blocked interactions count
+        - Flagged interactions count
+        - Common scam patterns encountered
+        - Safety score trend
+
+        **Free tier**: Not available (returns 403)
+        **Premium tier**: Full dashboard
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: date_range
+          in: query
+          schema:
+            type: string
+            enum: [week, month, year, all_time]
+            default: month
+      responses:
+        '200':
+          description: Safety dashboard data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date_range:
+                    type: string
+                  blocked_interactions:
+                    type: integer
+                    description: High-risk interactions blocked
+                  flagged_interactions:
+                    type: integer
+                    description: Medium-risk interactions flagged
+                  patterns_detected:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pattern_type:
+                          type: string
+                        count:
+                          type: integer
+                  safety_score_trend:
+                    type: array
+                    description: Daily safety scores
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                          format: date
+                        score:
+                          type: number
+                          format: float
+                  educational_content:
+                    type: array
+                    description: Links to scam awareness articles
+                    items:
+                      type: object
+                      properties:
+                        title:
+                          type: string
+                        url:
+                          type: string
+                          format: uri
+        '403':
+          description: Feature not available on free tier
+
+components:
+  schemas:
+    EmailRegistration:
+      type: object
+      required: [email, password, birth_date]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Must include uppercase, lowercase, number, special char
+        birth_date:
+          type: string
+          format: date
+          description: Must be 18+ years ago
+        accept_terms:
+          type: boolean
+          enum: [true]
+        marketing_consent:
+          type: boolean
+          default: false
+
+    OAuthRegistration:
+      type: object
+      required: [provider, oauth_token, birth_date]
+      properties:
+        provider:
+          type: string
+          enum: [google, apple, facebook]
+        oauth_token:
+          type: string
+        birth_date:
+          type: string
+          format: date
+        accept_terms:
+          type: boolean
+          enum: [true]
+
+    UserProfile:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        bio:
+          type: string
+        age:
+          type: integer
+          description: Calculated from birth_date
+        gender:
+          type: string
+        interested_in:
+          type: array
+          items:
+            type: string
+        location:
+          type: object
+          properties:
+            city:
+              type: string
+            distance:
+              type: integer
+              description: Distance from requester in km
+        interests:
+          type: array
+          items:
+            type: string
+        photos:
+          type: array
+          items:
+            type: object
+            properties:
+              photo_id:
+                type: string
+                format: uuid
+              url:
+                type: string
+                format: uri
+              is_primary:
+                type: boolean
+        tier:
+          type: string
+          enum: [FREE, PREMIUM]
+        verified:
+          type: boolean
+          description: ID verification status
+        member_since:
+          type: string
+          format: date-time
+        last_active:
+          type: string
+          format: date-time
+
+    Subscription:
+      type: object
+      properties:
+        subscription_id:
+          type: string
+          format: uuid
+        tier:
+          type: string
+          enum: [FREE, PREMIUM]
+        plan:
+          type: string
+          enum: [monthly, annual]
+        status:
+          type: string
+          enum: [active, cancelled, past_due, expired]
+        current_period_start:
+          type: string
+          format: date-time
+        current_period_end:
+          type: string
+          format: date-time
+        cancel_at_period_end:
+          type: boolean
+        billing_history:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+                format: date-time
+              amount:
+                type: number
+                format: float
+              status:
+                type: string
+                enum: [paid, failed, refunded]
+
+    UserSettings:
+      type: object
+      properties:
+        privacy:
+          type: object
+          properties:
+            show_distance:
+              type: boolean
+              default: true
+            show_age:
+              type: boolean
+              default: true
+            show_last_active:
+              type: boolean
+              default: false
+        notifications:
+          type: object
+          properties:
+            new_matches:
+              type: boolean
+              default: true
+            new_messages:
+              type: boolean
+              default: true
+            safety_alerts:
+              type: boolean
+              default: true
+            marketing:
+              type: boolean
+              default: false
+        preferences:
+          type: object
+          properties:
+            verified_only:
+              type: boolean
+              default: false
+              description: Premium only
+            read_receipts:
+              type: boolean
+              default: true
+            distance_range_km:
+              type: integer
+              minimum: 1
+              maximum: 100
+              default: 25
+            age_range:
+              type: object
+              properties:
+                min:
+                  type: integer
+                  minimum: 18
+                max:
+                  type: integer
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token obtained from /login or /register

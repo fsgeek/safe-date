@@ -1,0 +1,648 @@
+openapi: 3.0.3
+info:
+  title: Safe Date Detection Service API
+  description: |
+    AI-powered behavioral analysis and scam detection service for Safe Date platform.
+
+    This service provides real-time risk scoring for user profiles and interactions,
+    enabling tiered safety protection. Detection runs on all interactions but enforcement
+    is tier-dependent:
+
+    - **Free Tier**: Detection runs but results not enforced (data collection only)
+    - **Premium Tier**: High-risk interactions blocked, medium-risk flagged
+
+    **Key Capabilities:**
+    - Profile risk assessment
+    - Message content analysis
+    - Behavioral pattern detection
+    - Relationship graph analysis
+    - Scam pattern matching
+  version: 1.0.0
+  contact:
+    name: Safe Date Engineering
+    email: engineering@safedate.example
+
+servers:
+  - url: https://api.safedate.example/v1/detection
+    description: Production
+  - url: https://staging-api.safedate.example/v1/detection
+    description: Staging
+
+tags:
+  - name: Risk Scoring
+    description: Real-time risk assessment for profiles and interactions
+  - name: Pattern Detection
+    description: Scam pattern recognition and classification
+  - name: Model Management
+    description: Detection model deployment and monitoring
+  - name: Analytics
+    description: Detection performance metrics and insights
+
+paths:
+  /profiles/score:
+    post:
+      tags: [Risk Scoring]
+      summary: Score profile risk
+      description: |
+        Calculates risk score for a user profile based on:
+        - Profile completeness and authenticity signals
+        - Account age and activity patterns
+        - Verification status
+        - Historical user reports
+        - Behavioral anomalies
+
+        **Latency Target**: p95 < 50ms
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - profile_id
+                - requester_tier
+              properties:
+                profile_id:
+                  type: string
+                  format: uuid
+                  description: Profile being assessed
+                requester_tier:
+                  type: string
+                  enum: [FREE, PREMIUM]
+                  description: Tier of user requesting interaction
+                context:
+                  type: object
+                  description: Additional context for scoring
+                  properties:
+                    action:
+                      type: string
+                      enum: [view, like, message]
+                    requester_id:
+                      type: string
+                      format: uuid
+      responses:
+        '200':
+          description: Risk score calculated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RiskScore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /messages/score:
+    post:
+      tags: [Risk Scoring]
+      summary: Score message risk
+      description: |
+        Analyzes message content for scam indicators:
+        - Off-platform contact requests (phone, WhatsApp, Telegram)
+        - Financial discussion or requests
+        - Investment/crypto mentions
+        - Rapid relationship escalation language
+        - Template/script patterns
+        - Urgency or pressure tactics
+
+        **Latency Target**: p95 < 50ms
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - sender_id
+                - recipient_id
+                - message_content
+                - recipient_tier
+              properties:
+                sender_id:
+                  type: string
+                  format: uuid
+                recipient_id:
+                  type: string
+                  format: uuid
+                recipient_tier:
+                  type: string
+                  enum: [FREE, PREMIUM]
+                message_content:
+                  type: string
+                  maxLength: 10000
+                conversation_history:
+                  type: array
+                  maxItems: 50
+                  description: Recent message history for context
+                  items:
+                    type: object
+                    properties:
+                      sender_id:
+                        type: string
+                        format: uuid
+                      content:
+                        type: string
+                      timestamp:
+                        type: string
+                        format: date-time
+      responses:
+        '200':
+          description: Message risk score calculated
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/RiskScore'
+                  - type: object
+                    properties:
+                      detected_patterns:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - off_platform_contact
+                            - financial_request
+                            - investment_opportunity
+                            - crypto_mention
+                            - rapid_escalation
+                            - template_script
+                            - urgency_pressure
+                            - romance_baiting
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /patterns/detect:
+    post:
+      tags: [Pattern Detection]
+      summary: Detect scam patterns
+      description: |
+        Analyzes behavioral sequences to detect known scam patterns:
+        - Pig butchering (investment scam) patterns
+        - Romance scam patterns
+        - Catfishing patterns
+        - Bot-like behavior
+
+        Uses relationship graph and temporal analysis to identify:
+        - Multi-account operations
+        - Coordinated behavior
+        - Impossible timelines (same person, multiple conversations)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - profile_id
+                - analysis_window_days
+              properties:
+                profile_id:
+                  type: string
+                  format: uuid
+                analysis_window_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 90
+                  default: 30
+                include_graph_analysis:
+                  type: boolean
+                  default: true
+                  description: Include relationship graph analysis (slower but more accurate)
+      responses:
+        '200':
+          description: Pattern analysis complete
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile_id:
+                    type: string
+                    format: uuid
+                  detected_patterns:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pattern_type:
+                          type: string
+                          enum:
+                            - pig_butchering
+                            - romance_scam
+                            - catfishing
+                            - bot_behavior
+                            - multi_account_operation
+                        confidence:
+                          type: number
+                          format: float
+                          minimum: 0
+                          maximum: 1
+                        evidence:
+                          type: array
+                          items:
+                            type: string
+                        detected_at:
+                          type: string
+                          format: date-time
+                  overall_risk:
+                    type: string
+                    enum: [LOW, MEDIUM, HIGH, CRITICAL]
+                  recommended_action:
+                    type: string
+                    enum: [NONE, FLAG, BLOCK, BAN]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /reports/submit:
+    post:
+      tags: [Pattern Detection]
+      summary: Submit user report
+      description: |
+        Records user report of suspicious activity. Used for:
+        - Creating labeled training data
+        - Triggering manual review
+        - Immediate action if multiple reports
+        - Feedback loop for model improvement
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reporter_id
+                - reported_profile_id
+                - report_type
+              properties:
+                reporter_id:
+                  type: string
+                  format: uuid
+                reported_profile_id:
+                  type: string
+                  format: uuid
+                report_type:
+                  type: string
+                  enum:
+                    - suspected_scam
+                    - harassment
+                    - fake_profile
+                    - inappropriate_content
+                    - bot
+                description:
+                  type: string
+                  maxLength: 1000
+                conversation_id:
+                  type: string
+                  format: uuid
+                  description: Related conversation (if applicable)
+      responses:
+        '201':
+          description: Report submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  report_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [RECEIVED, UNDER_REVIEW, ACTION_TAKEN]
+                  estimated_response_time:
+                    type: string
+                    description: Human-readable ETA (e.g., "4 hours for premium, 48 hours for free")
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /models/versions:
+    get:
+      tags: [Model Management]
+      summary: List model versions
+      description: |
+        Returns currently deployed model versions and their configurations.
+        Used for model management and A/B testing.
+      security:
+        - BearerAuth: [admin]
+      responses:
+        '200':
+          description: Model versions retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        model_id:
+                          type: string
+                        model_type:
+                          type: string
+                          enum: [profile_scorer, message_scorer, pattern_detector]
+                        version:
+                          type: string
+                          example: "2.1.0"
+                        deployed_at:
+                          type: string
+                          format: date-time
+                        traffic_allocation:
+                          type: number
+                          format: float
+                          description: Percentage of traffic (for A/B testing)
+                        performance_metrics:
+                          type: object
+                          properties:
+                            true_positive_rate:
+                              type: number
+                              format: float
+                            false_positive_rate:
+                              type: number
+                              format: float
+                            avg_latency_ms:
+                              type: number
+                              format: float
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /models/deploy:
+    post:
+      tags: [Model Management]
+      summary: Deploy model version
+      description: |
+        Deploys new model version with traffic allocation for A/B testing.
+        Supports gradual rollout (10% ’ 50% ’ 100%).
+      security:
+        - BearerAuth: [admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - model_type
+                - version
+                - traffic_allocation
+              properties:
+                model_type:
+                  type: string
+                  enum: [profile_scorer, message_scorer, pattern_detector]
+                version:
+                  type: string
+                traffic_allocation:
+                  type: number
+                  format: float
+                  minimum: 0
+                  maximum: 1
+                  description: Percentage of traffic (0.0 to 1.0)
+                rollback_on_degradation:
+                  type: boolean
+                  default: true
+                performance_thresholds:
+                  type: object
+                  properties:
+                    min_true_positive_rate:
+                      type: number
+                      format: float
+                    max_false_positive_rate:
+                      type: number
+                      format: float
+                    max_latency_p95_ms:
+                      type: number
+                      format: float
+      responses:
+        '201':
+          description: Model deployment initiated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deployment_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [DEPLOYING, ACTIVE, ROLLED_BACK]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /analytics/performance:
+    get:
+      tags: [Analytics]
+      summary: Detection performance metrics
+      description: |
+        Returns detection system performance metrics over specified time range.
+        Used for monitoring model accuracy and system health.
+      security:
+        - BearerAuth: [admin]
+      parameters:
+        - name: start_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: end_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: tier
+          in: query
+          schema:
+            type: string
+            enum: [FREE, PREMIUM, ALL]
+            default: ALL
+      responses:
+        '200':
+          description: Performance metrics retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date_range:
+                    type: object
+                    properties:
+                      start:
+                        type: string
+                        format: date
+                      end:
+                        type: string
+                        format: date
+                  metrics:
+                    type: object
+                    properties:
+                      total_scores_calculated:
+                        type: integer
+                      high_risk_detections:
+                        type: integer
+                      true_positives:
+                        type: integer
+                        description: Confirmed scams detected
+                      false_positives:
+                        type: integer
+                        description: Legitimate users incorrectly flagged
+                      true_positive_rate:
+                        type: number
+                        format: float
+                      false_positive_rate:
+                        type: number
+                        format: float
+                      avg_scoring_latency_ms:
+                        type: number
+                        format: float
+                      p95_scoring_latency_ms:
+                        type: number
+                        format: float
+                  by_pattern_type:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pattern:
+                          type: string
+                        detections:
+                          type: integer
+                        confirmation_rate:
+                          type: number
+                          format: float
+
+components:
+  schemas:
+    RiskScore:
+      type: object
+      properties:
+        profile_id:
+          type: string
+          format: uuid
+        risk_score:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Normalized risk score (0 = low risk, 1 = high risk)
+        risk_level:
+          type: string
+          enum: [LOW, MEDIUM, HIGH]
+          description: |
+            - LOW: < 0.4 (allow interaction)
+            - MEDIUM: 0.4-0.7 (flag with warning)
+            - HIGH: > 0.7 (block for premium users)
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Model confidence in score
+        contributing_factors:
+          type: array
+          description: Top factors influencing score
+          items:
+            type: object
+            properties:
+              factor:
+                type: string
+                enum:
+                  - incomplete_profile
+                  - recent_account
+                  - rapid_contact_pattern
+                  - user_reports
+                  - behavioral_anomaly
+                  - verification_failed
+                  - suspicious_content
+              weight:
+                type: number
+                format: float
+                description: Contribution to overall score
+        enforcement_action:
+          type: string
+          enum: [ALLOW, FLAG, BLOCK]
+          description: Recommended action based on requester tier
+        scored_at:
+          type: string
+          format: date-time
+        model_version:
+          type: string
+          example: "2.1.0"
+
+  responses:
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              details:
+                type: string
+
+    Unauthorized:
+      description: Missing or invalid authentication
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Unauthorized"
+
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Forbidden - admin access required"
+
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Rate limit exceeded"
+              retry_after:
+                type: integer
+                description: Seconds until retry allowed
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT token with required claims:
+        - `sub`: Service or user ID
+        - `role`: admin (for management endpoints) or service (for scoring endpoints)
+        - `exp`: Expiration timestamp

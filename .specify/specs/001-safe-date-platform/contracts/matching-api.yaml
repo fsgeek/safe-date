@@ -1,0 +1,667 @@
+openapi: 3.0.3
+info:
+  title: Safe Date Matching & Messaging API
+  description: |
+    Profile discovery, matching, and real-time messaging for Safe Date platform.
+
+    **Tier-Based Filtering:**
+    - **Free Tier**: All interactions pass through without filtering
+    - **Premium Tier**: Incoming interactions risk-scored; high-risk blocked
+
+    **Key Features:**
+    - Geolocation-based discovery
+    - Swipe/grid interface
+    - Real-time WebSocket messaging
+    - Safety reporting system
+  version: 1.0.0
+
+servers:
+  - url: https://api.safedate.example/v1/matching
+    description: Production
+  - url: wss://ws.safedate.example/v1/messaging
+    description: WebSocket (messaging)
+
+tags:
+  - name: Discovery
+    description: Profile browsing and filtering
+  - name: Matching
+    description: Like/pass actions and match creation
+  - name: Messaging
+    description: Real-time chat between matches
+  - name: Reporting
+    description: Safety reporting for suspicious profiles
+
+paths:
+  /discover:
+    get:
+      tags: [Discovery]
+      summary: Discover profiles
+      description: |
+        Returns profiles matching user's preferences and filters.
+        Results sorted by:
+        1. Proximity (geolocation)
+        2. Recommendation score (activity, mutual interests)
+        3. Recent activity (last active)
+
+        **Premium tier**: Can filter for verified-only profiles
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: verified_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Premium tier only
+        - name: max_distance_km
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        '200':
+          description: Profiles retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profiles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DiscoveryProfile'
+                  pagination:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      offset:
+                        type: integer
+                      limit:
+                        type: integer
+                      has_more:
+                        type: boolean
+        '403':
+          description: Verified-only filter requires premium tier
+
+  /profiles/{profile_id}/view:
+    post:
+      tags: [Discovery]
+      summary: Record profile view
+      description: |
+        Records that user viewed a profile.
+        Triggers risk scoring if viewer is premium tier.
+
+        **Risk Filtering:**
+        - Free tier viewer: No filtering
+        - Premium tier viewer: Profile risk-scored before view
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: profile_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: View recorded
+        '403':
+          description: Profile blocked (high-risk for premium viewer)
+        '404':
+          description: Profile not found
+
+  /likes:
+    post:
+      tags: [Matching]
+      summary: Like a profile
+      description: |
+        Records a "like" on a profile.
+        If mutual like exists, creates a match.
+
+        **Risk Filtering:**
+        - Free tier: No filtering
+        - Premium tier: Like risk-scored; high-risk profiles prevented from creating matches
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id]
+              properties:
+                profile_id:
+                  type: string
+                  format: uuid
+                super_like:
+                  type: boolean
+                  default: false
+                  description: Premium feature - prioritized notification
+      responses:
+        '201':
+          description: Like recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  match_created:
+                    type: boolean
+                  match_id:
+                    type: string
+                    format: uuid
+                    description: Present if match_created is true
+        '400':
+          description: Invalid request (e.g., already liked)
+        '403':
+          description: Profile blocked (high-risk for premium user)
+
+  /passes:
+    post:
+      tags: [Matching]
+      summary: Pass on a profile
+      description: Records a "pass" (no interest)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id]
+              properties:
+                profile_id:
+                  type: string
+                  format: uuid
+      responses:
+        '204':
+          description: Pass recorded
+
+  /matches:
+    get:
+      tags: [Matching]
+      summary: List matches
+      description: Returns user's current matches
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: unread_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Filter to matches with unread messages
+      responses:
+        '200':
+          description: Matches retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  matches:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Match'
+
+  /matches/{match_id}:
+    delete:
+      tags: [Matching]
+      summary: Unmatch
+      description: |
+        Removes a match.
+        Conversation history deleted for both parties.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: match_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Match removed
+        '404':
+          description: Match not found
+
+  /conversations/{conversation_id}/messages:
+    get:
+      tags: [Messaging]
+      summary: Get conversation messages
+      description: |
+        Returns message history for a conversation.
+        Messages encrypted at rest; decrypted on retrieval.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 100
+        - name: before
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Get messages before this timestamp (pagination)
+      responses:
+        '200':
+          description: Messages retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                  has_more:
+                    type: boolean
+        '403':
+          description: Not authorized for this conversation
+
+    post:
+      tags: [Messaging]
+      summary: Send message
+      description: |
+        Sends a message in a conversation.
+
+        **Risk Filtering Flow:**
+        1. Message content analyzed for scam patterns
+        2. Risk score calculated
+        3. Enforcement based on *recipient* tier:
+           - Free tier recipient: Message delivered (no filtering)
+           - Premium tier recipient: High-risk blocked, medium-risk flagged
+
+        **Note**: For real-time delivery, use WebSocket connection.
+        This HTTP endpoint is fallback for offline message queuing.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  maxLength: 10000
+                content_type:
+                  type: string
+                  enum: [text, image]
+                  default: text
+                image_url:
+                  type: string
+                  format: uri
+                  description: S3 URL for image messages
+      responses:
+        '201':
+          description: Message sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '403':
+          description: Message blocked (high-risk for premium recipient)
+        '429':
+          description: Rate limit exceeded (100 messages/hour)
+
+  /conversations/{conversation_id}/typing:
+    post:
+      tags: [Messaging]
+      summary: Send typing indicator
+      description: Notifies match that user is typing
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Typing indicator sent
+
+  /conversations/{conversation_id}/read:
+    post:
+      tags: [Messaging]
+      summary: Mark messages as read
+      description: Marks all messages in conversation as read
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Messages marked as read
+
+  /reports:
+    post:
+      tags: [Reporting]
+      summary: Report profile or message
+      description: |
+        Reports suspicious profile or inappropriate content.
+
+        **Process:**
+        1. Report submitted with conversation context
+        2. Automated triage based on report type
+        3. Multiple reports against same profile trigger automatic restrictions
+        4. Manual review for complex cases
+
+        **Response Time:**
+        - Premium users: < 4 hours
+        - Free users: < 48 hours
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reported_profile_id, report_type]
+              properties:
+                reported_profile_id:
+                  type: string
+                  format: uuid
+                report_type:
+                  type: string
+                  enum:
+                    - suspected_scam
+                    - harassment
+                    - fake_profile
+                    - inappropriate_content
+                    - bot
+                    - other
+                conversation_id:
+                  type: string
+                  format: uuid
+                  description: Conversation context (automatically includes history)
+                description:
+                  type: string
+                  maxLength: 1000
+                  description: Additional details
+      responses:
+        '201':
+          description: Report submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  report_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [RECEIVED, UNDER_REVIEW]
+                  estimated_response_time:
+                    type: string
+                    description: "4 hours (premium) or 48 hours (free)"
+        '400':
+          description: Invalid report
+
+  /reports/{report_id}:
+    get:
+      tags: [Reporting]
+      summary: Check report status
+      description: Returns status of submitted report
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: report_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Report status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  report_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [RECEIVED, UNDER_REVIEW, ACTION_TAKEN, DISMISSED]
+                  submitted_at:
+                    type: string
+                    format: date-time
+                  reviewed_at:
+                    type: string
+                    format: date-time
+                  action_taken:
+                    type: string
+                    description: Description of action (if status is ACTION_TAKEN)
+        '404':
+          description: Report not found
+
+components:
+  schemas:
+    DiscoveryProfile:
+      type: object
+      properties:
+        profile_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        age:
+          type: integer
+        primary_photo_url:
+          type: string
+          format: uri
+        distance_km:
+          type: integer
+          description: Distance from requester
+        verified:
+          type: boolean
+        bio_preview:
+          type: string
+          maxLength: 100
+          description: First 100 chars of bio
+        online:
+          type: boolean
+          description: Active in last 5 minutes
+        compatibility_score:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Algorithmic compatibility (based on interests, activity)
+
+    Match:
+      type: object
+      properties:
+        match_id:
+          type: string
+          format: uuid
+        profile:
+          $ref: '#/components/schemas/DiscoveryProfile'
+        conversation_id:
+          type: string
+          format: uuid
+        matched_at:
+          type: string
+          format: date-time
+        last_message:
+          type: object
+          properties:
+            content:
+              type: string
+            sender_id:
+              type: string
+              format: uuid
+            sent_at:
+              type: string
+              format: date-time
+        unread_count:
+          type: integer
+          description: Unread messages for current user
+
+    Message:
+      type: object
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+        content_type:
+          type: string
+          enum: [text, image]
+        image_url:
+          type: string
+          format: uri
+          description: Present if content_type is image
+        sent_at:
+          type: string
+          format: date-time
+        read_at:
+          type: string
+          format: date-time
+          description: When recipient read message (if read receipts enabled)
+        risk_score:
+          type: number
+          format: float
+          description: Risk score (visible to premium users in safety dashboard)
+        flagged:
+          type: boolean
+          description: Medium-risk message flagged with warning
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+# WebSocket Protocol Documentation
+#
+# Connection: wss://ws.safedate.example/v1/messaging?token={jwt_token}
+#
+# Client -> Server Messages:
+#
+# 1. Send Message:
+# {
+#   "type": "message.send",
+#   "conversation_id": "uuid",
+#   "content": "message text",
+#   "content_type": "text"
+# }
+#
+# 2. Typing Indicator:
+# {
+#   "type": "typing.start",
+#   "conversation_id": "uuid"
+# }
+#
+# 3. Mark Read:
+# {
+#   "type": "messages.read",
+#   "conversation_id": "uuid"
+# }
+#
+# Server -> Client Messages:
+#
+# 1. New Message:
+# {
+#   "type": "message.received",
+#   "message": { Message schema },
+#   "flagged": false
+# }
+#
+# 2. Message Blocked (Premium):
+# {
+#   "type": "message.blocked",
+#   "conversation_id": "uuid",
+#   "reason": "high_risk_content",
+#   "patterns_detected": ["financial_request", "off_platform_contact"]
+# }
+#
+# 3. Typing Indicator:
+# {
+#   "type": "typing.active",
+#   "conversation_id": "uuid",
+#   "profile_id": "uuid"
+# }
+#
+# 4. Match Created:
+# {
+#   "type": "match.created",
+#   "match": { Match schema }
+# }
+#
+# 5. Connection Status:
+# {
+#   "type": "connection.status",
+#   "status": "connected",
+#   "user_id": "uuid",
+#   "tier": "PREMIUM"
+# }
